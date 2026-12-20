@@ -1,0 +1,58 @@
+
+# Environment variables and secrets
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.sample
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+.next/
+out/
+dist/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Test and coverage
+.coverage
+htmlcov/
+
+# Temporary files
+tmp/
+temp/
+
+# Local databases and data
+*.db
+*.sqlite3
+data/
+uploads/
+
+# Secrets and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Backup files
+*.sql
+*.dump
+*.bak
