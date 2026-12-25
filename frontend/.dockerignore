@@ -1,0 +1,10 @@
+node_modules/
+.next/
+out/
+
+# Ignore actual environment files
+.env*
+!.env.example
+!.env.sample
+
+.git/
