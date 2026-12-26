@@ -27,7 +27,7 @@ app.add_middleware(
 @app.get("/")
 async def root():
     return {
-        "message": "Welcome to Gittron AI API",
+        "message": "Welcome to Gittron API",
         "status": "running",
     }
 
