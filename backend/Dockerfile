@@ -54,8 +54,8 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 COPY --chown=appuser:appgroup ./app ./app
 # Uncomment in Phase 2 once Alembic is initialized:
-# COPY --chown=appuser:appgroup ./alembic.ini ./alembic.ini
-# COPY --chown=appuser:appgroup ./alembic ./alembic
+COPY --chown=appuser:appgroup ./alembic.ini ./alembic.ini
+COPY --chown=appuser:appgroup ./alembic ./alembic
 
 USER appuser
 
