@@ -1,0 +1,22 @@
+# Gittron AI — Project Roadmap & Documentation Index
+
+> **Product Model:** Hybrid — Open-source, self-hostable AI PR Reviewer & Merge Gate (BYOK) + Hosted Showcase & Evaluated Trial (`gittron.anchal.cloud`) for verified Recruiters, Tech Leads, and Engineering Managers.
+
+## Documentation Structure
+
+- `system-design/` — Architecture, deployment topology, business logic decisions (ADRs), and security model.
+- `todos/` — 0-indexed, per-phase checklists with edge cases and acceptance criteria (written **before** coding each phase).
+- `walkthrough/` — 0-indexed, per-phase Low-Level Design (LLD), implementation notes, and interview talking points (written **after** each phase).
+- `ui-ux-design-system/` — Frontend design tokens, component system, and UX flows (populated in Phase 6).
+
+## 0-Indexed Phase Tracker
+
+| Phase | Scope | Status | Todo | Walkthrough |
+| :--- | :--- | :--- | :--- | :--- |
+| **Phase 0** | Monorepo, Docker, VPS Nginx + Cloudflare SSL, CI/CD | Done | [0-repo-infra-setup.mdx](./todos/0-repo-infra-setup.mdx) | [0-repo-infra-setup.mdx](./walkthrough/0-repo-infra-setup.mdx) |
+| **Phase 1** | Core config/logging, async DB, initial models, Alembic, schemas, seeder | Done | [1-backend-foundation.mdx](./todos/1-backend-foundation.mdx) | [1-backend-foundation.mdx](./walkthrough/1-backend-foundation.mdx) |
+| **Phase 2** | Plan alignment, GitHub OAuth, Work-Email OTP / Invite / BYOK & Self-Hosted Mode | Ready to Start | [2-auth-access-gate-and-byok.mdx](./todos/2-auth-access-gate-and-byok.mdx) | — |
+| **Phase 3** | GitHub App installation, repo onboarding, signed webhooks, SAQ queue, Check Runs | Planned | [3-github-app-and-webhooks.mdx](./todos/3-github-app-and-webhooks.mdx) | — |
+| **Phase 4** | Tree-sitter AST parsing, symbol/call graph, `pgvector` + Postgres FTS retrieval | Planned | [4-code-intelligence-and-retrieval.mdx](./todos/4-code-intelligence-and-retrieval.mdx) | — |
+| **Phase 5** | LangGraph AI review engine, deterministic validation, seeded-bug evals | Planned | [5-review-engine-validation-and-evals.mdx](./todos/5-review-engine-validation-and-evals.mdx) | — |
+| **Phase 6** | Next.js dashboard redesign, zero-login showcase, AG-UI stream, self-hosting docs | Planned | [6-dashboard-demo-and-self-hosting.mdx](./todos/6-dashboard-demo-and-self-hosting.mdx) | — |

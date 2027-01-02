@@ -1,0 +1,53 @@
+# Business Logic & Product Architecture Decisions
+
+## 1. Product Model: Hybrid (Hosted Evaluated Trial + BYOK + Open-Source Self-Hosted)
+
+Gittron AI serves **two paths** from a single codebase controlled by `DEPLOYMENT_MODE` (`hosted` vs. `self_hosted`):
+
+### Path A: Hosted Platform (`https://gittron.anchal.cloud`, `DEPLOYMENT_MODE=hosted`)
+Designed for **maximum public reach** on LinkedIn, X.com, and resumes while protecting our server `GEMINI_API_KEY` from bots and random free-tier abuse:
+
+1. **Zero-Login Interactive Showcase *(built in Phase 6)*:**
+   - Public visitors can inspect real pre-recorded PR reviews (diff, inline evidence, validation logs, GitHub Check Run status, eval metrics) with **no login** and **`$0` token cost**.
+2. **Instant Hosted Trial Unlock for Recruiters / Tech Leads / Engineering Managers:**
+   - User signs in via **GitHub OAuth**.
+   - Hosted free quota is unlocked **instantly** (no manual waiting) via either:
+     - **Work-Email OTP Verification (for public LinkedIn / X.com traffic):** User enters a company email (`@company.com`), free/personal/disposable domains (`gmail.com`, `yahoo.com`, `outlook.com`, `icloud.com`, `proton.me`, etc.) are rejected, and a 6-digit OTP is sent over HTTPS via **Resend** (`anchal.cloud` domain). Entering the OTP instantly activates hosted trial access.
+     - **Private VIP Invite Link (for resume / direct recruiter emails):** Visiting with `?invite=<CODE>` lets a recruiter unlock hosted trial access immediately after GitHub OAuth.
+     - **Manual Fallback (`RecruiterApplication`):** If a legitimate recruiter uses a personal email (e.g., independent/agency recruiter) without an invite link, they can submit a manual access request for admin review.
+3. **Normal Developers on Hosted (`@gmail.com` / hobby users):**
+   - Cannot consume our server `GEMINI_API_KEY`.
+   - Prompted immediately with two zero-wait paths:
+     - **BYOK on Hosted:** Paste their own Gemini / OpenAI / Anthropic API key (encrypted at rest in `provider_configs`) and use the dashboard with no artificial limits.
+     - **Self-Host:** Clone the open-source repo and run Docker Compose on their own VPS/machine.
+
+### Hosted Trial Quota Rules (Locked)
+- **Repositories:** `1` active repository per verified GitHub account.
+- **PR Reviews:** `3` lifetime PR reviews per verified GitHub account (`hosted_reviews_used` tracked at the **User/GitHub account** level so deleting & re-adding a repo cannot reset the 3-PR quota).
+- **Changed Lines Cap:** **`500` max changed lines** per PR (`max_diff_lines = 500`).
+  - If a PR exceeds `500` changed lines on the hosted trial (e.g., 800+ lines), Gittron **skips the LLM review**, posts a **`neutral` GitHub Check Run** + summary note explaining the 500-line hosted limit and recommending **BYOK or self-hosting**, and **does not deduct** from the 3-review quota.
+- **Global Circuit Breaker:** Redis daily counter (`MAX_HOSTED_REVIEWS_PER_DAY`, e.g. `20/day`) + Google AI Studio monthly budget cap prevent runaway bills on viral traffic spikes.
+
+---
+
+### Path B: Open-Source Self-Hosted (`DEPLOYMENT_MODE=self_hosted`)
+- Anyone (developers, startups, enterprises) can clone the repo, set `DEPLOYMENT_MODE=self_hosted` and their own LLM + GitHub App keys in `.env`, and deploy on their own VPS/cloud.
+- **Behavior in `self_hosted` mode:**
+  - Skips the hosted work-email OTP / recruiter approval gate.
+  - Auto-provisions the workspace with `self_hosted_unlimited` entitlement (no 1-repo / 3-PR / 500-line cap unless the admin configures `.gittron.yml` budgets).
+  - Full step-by-step cloud/VPS self-hosting documentation shipped in Phase 6.
+
+---
+
+## 2. Core Review Engine Principles (PRD v1.0)
+
+1. **GitHub Enforces the Merge Gate:** Gittron publishes a Check Run (`Gittron AI Review`) on the exact PR `head_sha`; GitHub branch protection / rulesets enforce merging.
+2. **Evidence-First Validation:** LLM findings are promoted to `confirmed` (blocking) only after deterministic validation (lint/typecheck/targeted tests/traceable evidence). Unverified suspicions never block merges.
+3. **Fail-Closed & Idempotent:** New commits invalidate prior SHA approvals. Webhook deliveries are deduplicated by `(delivery_id)` and `(repo, pr, head_sha)`. Infrastructure failures report an infra error rather than passing silently.
+4. **Prompt-Injection & Fork-PR Safety:** PR content is treated strictly as untrusted data; read-only tools cannot access server credentials or mutate policy.
+
+---
+
+## 3. Email Provider Decision (OTP Verification)
+- **Choice:** **Resend** free tier (`100` emails/day, `3,000`/month) using verified `anchal.cloud` DNS records on Cloudflare.
+- **Why over Hostinger SMTP:** Works over standard HTTPS (`443`), avoiding VPS outbound SMTP port blocks (`25`/`465`/`587`), requires only one API key (`RESEND_API_KEY`), and gives clean delivery logs without tying transactional OTPs to a personal mailbox.

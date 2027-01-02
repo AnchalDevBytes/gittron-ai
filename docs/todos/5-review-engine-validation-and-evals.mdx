@@ -1,0 +1,11 @@
+# Todo — Phase 5: AI Review Engine, Validation & Evaluation Harness
+
+> **Phase:** 5 · **Status:** Planned *(full edge-case todo breakdown will be expanded right before starting Phase 5)*
+
+## High-Level Scope
+- [ ] Typed `ModelProvider` abstraction (`Gemini`, `OpenAI`, `Anthropic`, `OpenAI-compatible`, `Ollama`) decrypting workspace BYOK keys or using hosted `GEMINI_API_KEY` within quota.
+- [ ] LangGraph multi-stage review workflow (`Context Builder` → `Risk Assessor` → `Logic/Security/Performance/Test Reviewers` → `Candidate Merger`) with Postgres checkpointing for crash recovery.
+- [ ] Prompt-injection defense (PR title/body/diff treated strictly as untrusted data; read-only retrieval tools with tool-call & token budgets).
+- [ ] Deterministic validation layer (lint/typecheck/Semgrep/targeted tests in isolated ephemeral sandbox; promote findings to `confirmed` only with tool-backed evidence).
+- [ ] Publish inline GitHub PR comments + summary comment (update instead of duplicate on re-review) + final Check Run status (`fail-closed` on infra error).
+- [ ] Seeded-bug evaluation harness (`evals/`) measuring precision, recall, false positives per PR, line-localization accuracy, and cost per review in CI.

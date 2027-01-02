@@ -1,0 +1,63 @@
+# Walkthrough — Phase 1: Backend Foundation, Models, Migrations & Seed
+
+## 1. Files Implemented
+
+| File | Responsibility |
+| :--- | :--- |
+| `backend/app/core/config.py` | Typed `pydantic-settings` `Settings` + `@lru_cache` `get_settings()`. |
+| `backend/app/core/logging.py` | Centralized `stdout` logger (`setup_logging`) for Docker + noisy SQL suppression unless `debug=True`. |
+| `backend/app/database/base.py` | Deterministic Alembic `NAMING_CONVENTION`, `Base`, `UUIDPrimaryKeyMixin`, `TimestampMixin`. |
+| `backend/app/database/session.py` | Async SQLAlchemy engine + connection pool tuned for KVM1, `AsyncSessionLocal`, `get_db()` dependency. |
+| `backend/app/database/models/user.py` | `User` (`users`) table with email + GitHub OAuth identity (`BigInteger` for `github_user_id`). |
+| `backend/app/database/models/workspace.py` | `Workspace` (`workspaces`) + `WorkspaceMember` (`workspace_members`) multi-tenant membership & roles. |
+| `backend/app/database/models/plan.py` | `Plan` (`plans`) quota templates + `Entitlement` (`entitlements`) per-workspace active quota snapshots. |
+| `backend/app/database/models/recruiter_application.py` | `RecruiterApplication` (`recruiter_applications`) approval workflow & admin audit fields. |
+| `backend/app/database/models/__init__.py` | Re-exports all models so Alembic autogenerate registers them on `Base.metadata`. |
+| `backend/alembic/` & `alembic.ini` | Async Alembic setup + initial migration `182f3d329597_initial_schema.py`. |
+| `backend/app/api/v1/endpoints/health.py` | `/api/v1/health` (liveness) and `/api/v1/health/ready` (`SELECT 1` DB readiness). |
+| `backend/app/api/v1/endpoints/plans.py` | Read-only `GET /api/v1/plans` endpoint returning active plans. |
+| `backend/app/api/v1/router.py` | Central `api_v1_router` mounted at `/api/v1` in `main.py`. |
+| `backend/app/schemas/*.py` | Pydantic v2 validation & response schemas (`ConfigDict(from_attributes=True)`). |
+| `backend/app/seed_plans.py` | Idempotent PostgreSQL `ON CONFLICT (code) DO UPDATE` plan seeder. |
+
+---
+
+## 2. Low-Level Design & Key Decisions
+
+### Config & Fail-Fast Startup (`core/config.py`)
+- `database_url: str = Field(..., min_length=1)` ensures the app fails immediately on boot if required secrets are missing instead of failing mid-request.
+- `SecretStr` protects `gemini_api_key` from leaking in logs/reprs.
+- `@lru_cache` on `get_settings()` parses `.env` once per process rather than on every request using `Depends(get_settings)`.
+- `main.py` hides `/docs`, `/redoc`, and `/openapi.json` whenever `settings.is_production` is `True`.
+
+### Async Database & KVM1 Pool Sizing (`database/base.py` & `database/session.py`)
+- **Naming Convention (`NAMING_CONVENTION`):** Predictable `pk_`, `ix_`, `uq_`, `fk_`, `ck_` names ensure Alembic autogenerate and migration rollbacks never fail on unnamed Postgres constraints.
+- **Connection Pool Math:** Production Postgres runs with `max_connections=50`. Setting `pool_size=5` + `max_overflow=10` caps the API process at 15 connections, leaving headroom for `saq` workers, Alembic, and `psql`.
+- **`expire_on_commit=False`:** Prevents SQLAlchemy from expiring attributes after `await session.commit()` (critical in async code where implicit lazy-loading raises `MissingGreenlet`).
+- **`pool_pre_ping=True` + `pool_recycle=1800`:** Recovers cleanly from dropped TCP connections without failing requests.
+
+### Snapshot Pattern: `Plan` vs. `Entitlement` (`models/plan.py`)
+- `Plan` stores template limits (`max_repositories`, `review_limit`, `quota_period`, `max_diff_lines`, etc.).
+- `Entitlement` copies/snapshots those limits onto a specific `Workspace` (`unique=True` on `workspace_id`, `ondelete="RESTRICT"` on `plan_id`).
+- **Why:** Editing a `Plan` in the future will not silently alter existing workspaces' granted limits, and individual verified users can receive custom overrides or `expires_at` dates.
+
+### Separate Liveness vs. Readiness (`endpoints/health.py`)
+- `GET /api/v1/health`: Fast in-process check (used by Docker `HEALTHCHECK` & deploy smoke test) — stays independent of transient DB hiccups.
+- `GET /api/v1/health/ready`: Runs `await db.execute(text("SELECT 1"))` and returns `503 Service Unavailable` if Postgres cannot be reached.
+
+### Pydantic `from_attributes=True` & Public/Admin Schema Split
+- SQLAlchemy returns ORM instances (attribute access like `plan.code`), not Python dicts. `ConfigDict(from_attributes=True)` lets Pydantic serialize ORM rows directly.
+- `UserResponse` omits `github_user_id` and `is_admin` (exposed only in `UserAdminResponse`), and `RecruiterApplicationResponse` omits internal `notes` and `reviewed_by_id`.
+
+### Idempotent Seeding (`seed_plans.py`)
+- Uses PostgreSQL `insert(Plan).on_conflict_do_update(index_elements=[Plan.code], ...)` so re-running `python -m app.seed_plans` never duplicates rows.
+- Explicitly sets `"updated_at": func.now()` in `set_` because bulk `ON CONFLICT` updates bypass SQLAlchemy's Python-side `onupdate` hook.
+
+---
+
+## 3. Interview Talking Points
+
+- *"Why separate `liveness` (`/health`) from `readiness` (`/health/ready`)?"*
+- *"Why set `expire_on_commit=False` in `async_sessionmaker` and how do you avoid `MissingGreenlet` with nested Pydantic schemas?"*
+- *"Why snapshot `Plan` limits into `Entitlement` instead of just storing `plan_id` on `Workspace`?"*
+- *"How do you write an idempotent database seed script in SQLAlchemy with Postgres, and why did you explicitly set `updated_at = func.now()`?"*

@@ -1,0 +1,30 @@
+# Todo — Phase 0: Repo, Docker, VPS & CI/CD Setup
+
+> **Phase:** 0 · **Branches:** `main` (PR #1) · **Status:** Completed
+
+## Repository & Environment Hygiene
+- [x] Initialize monorepo structure (`frontend/`, `backend/`, `docs/`).
+- [x] Fix `.gitignore` and `frontend/.gitignore` ordering so `**/.env` and `**/.env.*` ignore secrets while `!**/.env.example` and `!**/.env.sample` remain tracked.
+- [x] Create root `.env.example`, `backend/.env.example`, and `frontend/.env.example` (aligned on `postgresql+psycopg://`).
+
+## Docker Setup (Local Dev & Prod)
+- [x] Create multi-stage `backend/Dockerfile` (`base` → `builder` with `/opt/venv` → `development` with `--reload` → `production` non-root `appuser` UID `10001`).
+- [x] Create `frontend/Dockerfile` (`node:22-alpine` dev server) and `.dockerignore` files for both services.
+- [x] Configure `docker-compose.yml` (`name: gittron-dev`, `frontend`, `backend`, `worker` profile, `postgres` pgvector:pg16 on port `5434`, `redis` 7 on port `6380`).
+- [x] Configure `docker-compose.prod.yml` (`name: gittron-prod`, `backend` bound to `127.0.0.1:8000:8000`, `worker` profile, `postgres` pgvector:pg16 with `postgres_data_prod`, `redis` with password & `redis_data_prod`, memory limits & log rotation).
+- [x] **Edge case solved:** Isolate Compose project names (`gittron-dev` vs `gittron-prod`), container names (`-dev` / `-prod`), networks, and volumes so local & prod stacks never overwrite each other.
+
+## VPS, Cloudflare, Nginx & Security
+- [x] Harden Hostinger KVM1 VPS (UFW allowing `OpenSSH` + `Nginx Full`, `fail2ban` max 3 retries, SSH password login disabled).
+- [x] Point Cloudflare DNS `A` record (`api-gittron.anchal.cloud`) to VPS IP with Orange Cloud Proxy ON and SSL/TLS mode set to **Full (strict)**.
+- [x] Install 15-year Cloudflare Origin CA cert & private key at `/etc/ssl/cloudflare/` (`644` / `600`).
+- [x] Configure host VPS Nginx (`/etc/nginx/sites-available/gittron-api`) for HTTP→HTTPS redirect and reverse proxy to `127.0.0.1:8000` (remove unused `infrastructure/` folder).
+- [x] Install Docker Engine + Docker Compose plugin on VPS, configure `/opt/gittron/.env` (`600`), and verify `docker ps` without `sudo`.
+
+## CI/CD Pipeline (GitHub Actions + GHCR)
+- [x] Create `.github/workflows/ci.yml` (PR checks: Python compileall + prod Docker build test + Next.js lint & build).
+- [x] Configure `main` branch protection rules requiring PR + CI status checks.
+- [x] Create `.github/workflows/deploy.yml` (build & push to `ghcr.io/anchaldevbytes/gittron-backend:latest` + `:<sha>`, SCP `docker-compose.prod.yml`, SSH pull + `up -d` + 30s health retry loop + `docker image prune -f` without touching volumes).
+- [x] Configure GitHub repo secrets (`VPS_HOST`, `VPS_PORT`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_APP_DIR`, `GHCR_READ_TOKEN`) with dedicated Ed25519 SSH key.
+- [x] **Edge case solved:** Parse `CORS_ORIGINS` dynamically from environment in `backend/app/main.py` so `https://gittron.anchal.cloud` isn't blocked by browser CORS.
+- [x] Verify live end-to-end endpoint `https://api-gittron.anchal.cloud/api/v1/health`.

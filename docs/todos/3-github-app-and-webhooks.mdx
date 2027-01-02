@@ -1,0 +1,12 @@
+# Todo — Phase 3: GitHub App, Webhooks & Merge Gate
+
+> **Phase:** 3 · **Status:** Planned *(full edge-case todo breakdown will be expanded right before starting Phase 3)*
+
+## High-Level Scope
+- [ ] GitHub App configuration (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`), installation callback, and JWT/installation-token minting.
+- [ ] Repository onboarding endpoints (enforce `max_repositories = 1` on hosted trial; fetch `default_branch`, protected branches, languages, `.gittron.yml`, `AGENTS.md`/`REVIEW.md`).
+- [ ] Signed webhook receiver (`POST /api/v1/webhooks/github`) with HMAC SHA-256 verification and `webhook_deliveries` idempotency.
+- [ ] Handle `pull_request` events (`opened`, `synchronize`, `reopened`, `ready_for_review`), skipping draft PRs and non-target branches.
+- [ ] Check Run lifecycle (`Gittron AI Review` bound strictly to exact `head_sha`: `queued` → `in_progress` → `success` / `failure` / `neutral`).
+- [ ] Enforce hosted `500`-line diff cap before queueing LLM work (post `neutral` Check Run suggesting BYOK/self-hosting without consuming quota).
+- [ ] Enable `worker` service (`saq`) in production (`docker-compose.prod.yml --profile worker`) + healthcheck.

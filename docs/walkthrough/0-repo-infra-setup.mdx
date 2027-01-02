@@ -1,0 +1,50 @@
+# Walkthrough — Phase 0: Repo, Docker, VPS Nginx & CI/CD
+
+## 1. What We Built
+
+| Area | Files / Location | Purpose |
+| :--- | :--- | :--- |
+| **Git & Env Hygiene** | `.gitignore`, `frontend/.gitignore`, `.env.example`, `backend/.env.example`, `frontend/.env.example` | Ignore all `.env*` secrets while tracking `.env.example` templates. |
+| **Backend Image** | `backend/Dockerfile`, `backend/.dockerignore` | Multi-stage Python 3.11 image with isolated `/opt/venv`, dev hot-reload stage, and non-root `appuser` (`10001`) production stage. |
+| **Frontend Image** | `frontend/Dockerfile`, `frontend/.dockerignore` | `node:22-alpine` container for local Next.js dev server on port `3000`. |
+| **Local Compose** | `docker-compose.yml` (`name: gittron-dev`) | Runs `frontend`, `backend`, optional `worker`, `postgres` (`pgvector:pg16`), and `redis` (`7-alpine`) locally with bind-mounts. |
+| **Prod Compose** | `docker-compose.prod.yml` (`name: gittron-prod`) | Pulls `ghcr.io/anchaldevbytes/gittron-backend`, binds `backend` to `127.0.0.1:8000:8000`, enforces memory limits, log rotation, and named volumes (`postgres_data_prod`, `redis_data_prod`). |
+| **CI/CD** | `.github/workflows/ci.yml`, `.github/workflows/deploy.yml` | PR validation (`compileall`, prod Docker build, Next.js lint/build) and automated GHCR build + SSH deploy to Hostinger VPS. |
+| **VPS Reverse Proxy** | `/etc/nginx/sites-available/gittron-api` (on VPS) | Terminates HTTPS with Cloudflare 15-yr Origin CA cert and proxies `api-gittron.anchal.cloud` → `127.0.0.1:8000`. |
+
+---
+
+## 2. Low-Level Design & Architectural Decisions
+
+### Multi-Stage `backend/Dockerfile` with `/opt/venv`
+- **Builder stage** installs `build-essential` and `libpq-dev`, creates `python -m venv /opt/venv`, installs `requirements.txt`, and puts `/opt/venv/bin` on `PATH`.
+- **Development stage** installs only runtime `libpq5`, copies `/opt/venv`, and runs `uvicorn ... --reload` with `./backend:/app` bind-mounted from `docker-compose.yml`.
+- **Production stage** drops build compilers, creates non-root `appuser` (`UID 10001`), copies code + `alembic.ini` + `alembic/`, and runs `uvicorn ... --proxy-headers --forwarded-allow-ips *` (so FastAPI trusts `X-Forwarded-For` / `X-Forwarded-Proto` from host Nginx).
+
+### Host Nginx + Cloudflare Origin CA (Option B)
+- **Why host Nginx instead of Nginx in Docker:** The Hostinger KVM1 VPS will host multiple projects later. One host Nginx owns ports `80`/`443` and routes by `server_name` (`api-gittron.anchal.cloud` → `127.0.0.1:8000`; future projects → `127.0.0.1:8001`, etc.).
+- **Why `127.0.0.1:8000:8000` instead of `0.0.0.0:8000`:** Prevents anyone on the internet from bypassing Cloudflare/Nginx and hitting port `8000` directly.
+- **Why Cloudflare Origin CA (15-year) instead of Certbot:** Keeps Cloudflare Proxy (**Orange Cloud**) ON for DDoS protection while maintaining end-to-end **Full (strict)** TLS without 90-day renewal cron jobs.
+
+### Why GHCR Builds in CI Instead of Building on the VPS
+- Building Python/C dependencies (`psycopg`, later `tree-sitter`/`pydantic`) spikes CPU and RAM—risking OOM kills on a 1 vCPU KVM1 VPS running Postgres.
+- GitHub Actions builds the image with GHA layer cache, tags it with both `:latest` and `:${{ github.sha }}`, and the VPS only pulls and restarts `backend`—never running `docker compose down -v` or `volume prune`, so `postgres_data_prod` and `redis_data_prod` persist across every deploy.
+
+---
+
+## 3. Issues Hit & Resolved (Interview Gold)
+
+1. **`.gitignore` rule order hid `.env.example`:** `**/.env.*` appeared *after* `!.env.example`, re-ignoring it because the last matching rule wins in Git. Fixed by putting `!**/.env.example` and `!**/.env.sample` after `**/.env.*`.
+2. **Prod Compose replaced Dev containers:** Both Compose files initially defaulted to the folder name `gittron-ai` as their project name. Adding `name: gittron-dev` and `name: gittron-prod` plus separate volumes/networks isolated them completely.
+3. **CORS 200 OK blocked by Chrome:** `backend/app/main.py` hardcoded `allow_origins=["http://localhost:3000"]`. Chrome showed `200 OK` in Network tab yet failed in Console because `Access-Control-Allow-Origin` was omitted for `https://gittron.anchal.cloud`. Fixed by reading `CORS_ORIGINS` from env (now via `Settings.cors_origins_list`).
+4. **`asyncpg` vs `psycopg` driver mismatch on VPS:** `requirements.txt` installs `psycopg` (psycopg3 async), while VPS `.env` initially had `postgresql+asyncpg://`. Fixed by switching `DATABASE_URL` to `postgresql+psycopg://`.
+5. **Cold-start deploy check:** Added a 15×2s retry loop against `http://127.0.0.1:8000/api/v1/health` in `deploy.yml` with log printing on failure.
+
+---
+
+## 4. Interview Talking Points
+
+- *"Why build Docker images in GitHub Actions and push to GHCR rather than building on the VPS?"*
+- *"How do you ensure database data isn't wiped during automated Docker Compose deployments?"*
+- *"Why bind backend port `127.0.0.1:8000` when using a host reverse proxy, and how does Cloudflare Full (strict) + Origin CA work?"*
+- *"How did you debug a request returning HTTP 200 in DevTools yet failing in the frontend UI?"*

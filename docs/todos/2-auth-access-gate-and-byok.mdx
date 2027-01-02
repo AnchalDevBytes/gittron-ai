@@ -1,0 +1,94 @@
+# Todo — Phase 2: Auth, Access Gate, Quota Alignment & BYOK
+
+> **Phase:** 2 · **Status:** Ready to Start · **Target Branch:** `feat/auth-access-gate` (or current business-logic prep + Phase 2 PR)
+
+---
+
+## 1. Config, Cleanup & Business Logic Alignment
+- [ ] Clean up minor unused imports from Phase 1 (`click.echo` in `database/session.py`, `unicodedata.name` in `models/plan.py`, `h11._abnf.status_code` & `exc` in `endpoints/health.py`, `os` + commented `cors_origins` in `main.py`).
+- [ ] Add Phase 2 environment settings to `backend/app/core/config.py` and `.env.example` / `backend/.env.example`:
+  - `deployment_mode: Literal["hosted", "self_hosted"] = "hosted"`
+  - `jwt_secret_key: SecretStr` + `jwt_algorithm: str = "HS256"` + `access_token_expire_minutes`
+  - `github_oauth_client_id`, `github_oauth_client_secret: SecretStr`, `github_oauth_redirect_uri`
+  - `frontend_url: str` (for OAuth callback redirects)
+  - `encryption_key: SecretStr` (Fernet/AES key for encrypting BYOK provider keys at rest)
+  - `resend_api_key: SecretStr`, `email_from: str` (e.g., `Gittron AI <noreply@anchal.cloud>`)
+  - `max_hosted_reviews_per_day: int = 20` (global Redis circuit breaker)
+- [ ] **Plan & Seeder Alignment (`seed_plans.py`):**
+  - [ ] Align hosted evaluator trial plan (`hosted_evaluator`): `max_repositories = 1`, `review_limit = 3`, `quota_period = "lifetime"`, `max_diff_lines = 500`, `max_concurrent_reviews = 1`, `review_history_days = 30`.
+  - [ ] Add `byok_unlimited` / `self_hosted` plan (`max_repositories = 100`, `review_limit = 100000`, `quota_period = "monthly"`, `max_diff_lines = 5000`, `review_history_days = 90`) for BYOK and self-hosted workspaces.
+  - [ ] Deactivate or remove unused `starter` / `pro` tiers if not used in v1 (keep `ON CONFLICT` idempotent).
+
+## 2. Database Schema & Migration Updates
+- [ ] **`User` updates (`models/user.py`):**
+  - [ ] Add `hosted_reviews_used: Mapped[int]` (`default=0`, `server_default="0"`) — tracks lifetime hosted reviews at the **GitHub account** level so deleting/re-adding repos or workspaces cannot reset the 3-PR limit.
+  - [ ] Add `verified_work_email: Mapped[str | None]` and `work_email_verified_at: Mapped[datetime | None]`.
+  - [ ] Add `access_tier: Mapped[str]` (`pending | hosted_trial | byok_only | self_hosted_owner`).
+- [ ] **`InviteCode` (`models/invite_code.py`):**
+  - [ ] Fields: `code` (unique indexed), `label` (e.g., `"resume-2027"`), `max_uses` (nullable = unlimited or capped), `uses_count`, `expires_at`, `is_active`, `created_by_id`.
+- [ ] **`ProviderConfig` (`models/provider_config.py`):**
+  - [ ] Fields: `workspace_id` (`ForeignKey("workspaces.id", ondelete="CASCADE")`, indexed), `provider` (`gemini | openai | anthropic | openai_compatible | ollama`), `model_name`, `base_url` (nullable, for Ollama/custom), `encrypted_api_key` (Text, Fernet-encrypted), `is_active`, `last_validated_at`.
+  - [ ] **Security rule:** Never return `encrypted_api_key` or raw keys in any API schema—return only `masked_key` (e.g. `"...abcd"`).
+- [ ] **`RecruiterApplication` updates (`models/recruiter_application.py`):**
+  - [ ] Add `role` (`recruiter | tech_lead | engineering_manager`) and `message` (optional note) for manual fallback requests from personal-email recruiters.
+- [ ] **Entitlement / Quota tracking:**
+  - [ ] Add `reviews_used` (`default=0`) on `Entitlement` for clean per-workspace display, synced alongside `User.hosted_reviews_used`.
+- [ ] Export all new models in `database/models/__init__.py` and generate + test Alembic migration (`alembic revision --autogenerate`).
+
+## 3. GitHub OAuth & Session Auth
+- [ ] Implement `GET /api/v1/auth/github/login`:
+  - Generates cryptographically random `state` stored in Redis (short TTL, 10 min) with optional `invite_code` attached.
+  - Redirects to GitHub OAuth authorize URL (`read:user`, `user:email`).
+- [ ] Implement `GET /api/v1/auth/github/callback`:
+  - **Edge cases:**
+    - Reject missing/expired/mismatched `state` (CSRF protection).
+    - Handle GitHub users with **private primary email** by calling `/user/emails` and selecting the verified primary email; reject if no verified email exists.
+    - Upsert `User` by `github_user_id` (not just email, in case user changed GitHub primary email).
+    - Create default personal `Workspace` (`slug` collision-safe using username + short suffix if taken) + `WorkspaceMember(role="owner")` on first login.
+    - If `DEPLOYMENT_MODE=self_hosted`, immediately grant `self_hosted` entitlement (`access_tier="self_hosted_owner"`).
+    - If valid `invite_code` was passed (and not expired / maxed out), atomically increment `uses_count` and grant `hosted_trial` entitlement (`1 repo, 3 reviews, 500 max_diff_lines`).
+  - Set `HttpOnly`, `Secure` (in prod), `SameSite=Lax` signed JWT session cookie (or token exchange) and redirect to `FRONTEND_URL`.
+- [ ] Implement `POST /api/v1/auth/logout` and `GET /api/v1/auth/me` (returning `UserResponse` + active workspace + entitlement summary).
+- [ ] Implement `get_current_user` and `require_admin` FastAPI dependencies.
+
+## 4. Hosted Access Gate (Work-Email OTP, Invite Redemption & Manual Fallback)
+- [ ] **Work-Email Domain Validator (`core/email_domains.py`):**
+  - Block free/personal providers (`gmail.com`, `googlemail.com`, `yahoo.com`, `ymail.com`, `outlook.com`, `hotmail.com`, `live.com`, `icloud.com`, `me.com`, `proton.me`, `protonmail.com`, `aol.com`, `zoho.com`, etc.) and common disposable email domains.
+  - Validate MX/domain format cleanly with clear user-facing error suggesting BYOK or manual fallback.
+- [ ] **Resend OTP Service (`services/email.py`):**
+  - Send 6-digit OTP via Resend HTTPS API (`RESEND_API_KEY`) using `anchal.cloud` sender.
+  - Store **hashed** OTP in Redis (`ttl = 10 min`) with max `5` verification attempts and per-user/per-email rate limit (e.g., max 3 OTP sends per 15 min) to prevent email bombing.
+  - **Endpoints:**
+    - `POST /api/v1/access/work-email/request-otp`
+    - `POST /api/v1/access/work-email/verify-otp` → marks `verified_work_email`, sets `access_tier="hosted_trial"`, provisions `hosted_evaluator` `Entitlement`.
+- [ ] **Post-Login Invite Code Redemption:**
+  - `POST /api/v1/access/redeem-invite` (in case user logged in first and entered invite code after).
+  - Atomic DB update (`WHERE uses_count < max_uses`) to prevent race-condition overuse.
+- [ ] **Manual Fallback (`RecruiterApplication`) + Admin Endpoints:**
+  - `POST /api/v1/access/request-manual` (for personal-email independent recruiters; prevent duplicate `"pending"` applications per user).
+  - `GET /api/v1/admin/access-requests` & `POST /api/v1/admin/access-requests/{id}/decision` (`approve` / `reject`, protected by `require_admin`) + admin `POST /api/v1/admin/invite-codes`.
+
+## 5. BYOK Provider Configs & Global Circuit Breaker
+- [ ] **Encryption Helper (`core/crypto.py`):** Fernet encrypt/decrypt wrapper using `ENCRYPTION_KEY`; clear error if key missing in `hosted` mode.
+- [ ] **BYOK Endpoints:**
+  - `GET /api/v1/workspaces/{id}/providers` (returns masked keys only).
+  - `PUT /api/v1/workspaces/{id}/providers` (validates key via lightweight test call to Gemini/OpenAI/Anthropic/Ollama, encrypts & saves, upgrades workspace access to `byok_only` / unlimited if not already `self_hosted`).
+  - `DELETE /api/v1/workspaces/{id}/providers/{provider_id}`.
+- [ ] **Redis Daily Circuit Breaker Helper (`services/quota.py`):**
+  - Check `hosted_reviews_used < 3`, PR `changed_lines <= 500`, and Redis `daily_hosted_reviews < max_hosted_reviews_per_day` before running any hosted-key review.
+
+## 6. Basic Required Frontend (Minimal UI Only — Redesign in Phase 6)
+- [ ] Minimal Next.js pages wired to Phase 2 API:
+  - Login button (`Sign in with GitHub`, forwarding `?invite=...` if present).
+  - Access Gate screen: Work-Email OTP verification form, "Have an invite code?" input, "Use your own API key (BYOK)" form, "Self-host on your own cloud" link, and "Using personal email? Request manual access" fallback.
+  - Basic Dashboard shell showing active plan/quota (`0 / 3 PRs used`, `500 lines/PR max`) or BYOK status.
+
+## 7. Automated Tests & CI Integration
+- [ ] Add `pytest`, `pytest-asyncio`, `httpx` (test client) to `backend/requirements-dev.txt` (or `requirements.txt`).
+- [ ] Write unit & API tests in `backend/tests/`:
+  - Free-email blocklist & OTP validation/rate-limit/expiry tests (mocking Resend).
+  - Invite code redemption (valid, expired, maxed out, race check).
+  - GitHub OAuth state mismatch & private-email handling (mocking GitHub API).
+  - BYOK Fernet encryption round-trip & masked response check (key never leaked in JSON).
+  - Quota guard (`> 3` reviews blocked, `> 500` diff lines triggers neutral skip without incrementing `hosted_reviews_used`, `self_hosted` mode bypasses trial gate).
+- [ ] Update `.github/workflows/ci.yml` to run `pytest` on every PR.

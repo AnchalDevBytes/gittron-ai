@@ -1,0 +1,26 @@
+# Todo — Phase 1: Backend Foundation, Models, Migrations & Seed
+
+> **Phase:** 1 · **Branches:** `chore/backend-foundation` (PR #2) & `chore/backend-schemas-seed` (PR #3) · **Status:** Completed
+
+## Core Configuration & Logging
+- [x] Implement `backend/app/core/config.py` using `pydantic-settings` (`Settings`, `SecretStr` for `gemini_api_key`, fail-fast required `database_url`, `@property` helpers `cors_origins_list` and `is_production`, `@lru_cache` `get_settings()`).
+- [x] Implement `backend/app/core/logging.py` (`setup_logging` writing formatted timestamps to `sys.stdout` for Docker logs, silencing `sqlalchemy.engine` unless `debug=True`).
+- [x] Update `backend/app/main.py` with `lifespan` (`engine.dispose()` on shutdown), prod Swagger/ReDoc hiding (`docs_url=None if settings.is_production`), `CORSMiddleware`, and `api_v1_router`.
+
+## Database & Migrations
+- [x] Implement `backend/app/database/base.py` (`NAMING_CONVENTION`, `Base`, `UUIDPrimaryKeyMixin`, `TimestampMixin`).
+- [x] Implement `backend/app/database/session.py` (`create_async_engine` tuned for KVM1 `max_connections=50`, `AsyncSessionLocal` with `expire_on_commit=False`, `get_db` generator with rollback on exception).
+- [x] Design and implement initial SQLAlchemy models in `backend/app/database/models/`:
+  - [x] `User` (`users`)
+  - [x] `Workspace` & `WorkspaceMember` (`workspaces`, `workspace_members`)
+  - [x] `Plan` & `Entitlement` (`plans`, `entitlements`)
+  - [x] `RecruiterApplication` (`recruiter_applications`)
+  - [x] Export all models in `models/__init__.py` so Alembic sees them on `Base.metadata`.
+- [x] Initialize async Alembic (`alembic init -t async alembic`), wire `alembic/env.py` to `get_settings().database_url` and `Base.metadata`, and uncomment Alembic `COPY` lines in `backend/Dockerfile`.
+- [x] Generate & apply initial migration (`182f3d329597_initial_schema.py`) locally and on VPS production Postgres.
+
+## Health, Schemas & Plan Seeder
+- [x] Move health probes to `backend/app/api/v1/endpoints/health.py` (`/api/v1/health` liveness + `/api/v1/health/ready` DB `SELECT 1` readiness) and wire `api_v1_router`.
+- [x] Add Pydantic v2 response/input schemas (`backend/app/schemas/`) with `ConfigDict(from_attributes=True)` and separation of public vs. admin fields.
+- [x] Add idempotent `backend/app/seed_plans.py` (`ON CONFLICT (code) DO UPDATE` with explicit `updated_at = func.now()`) + read-only `GET /api/v1/plans`.
+- [x] Run `python -m app.seed_plans` and verify `https://api-gittron.anchal.cloud/api/v1/plans` on VPS.

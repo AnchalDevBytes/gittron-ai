@@ -1,0 +1,51 @@
+# System Architecture & Deployment Design
+
+## 1. High-Level Topology
+
+Gittron AI runs as a **modular monolith** with a decoupled background worker:
+
+- **Frontend (`frontend/`)**: Next.js 16 (App Router, TypeScript, Tailwind) deployed on **Vercel** at `https://gittron.anchal.cloud`.
+- **Backend API (`backend/`)**: FastAPI (async Python 3.11) running on a **Hostinger KVM1 VPS** behind Nginx + Cloudflare at `https://api-gittron.anchal.cloud`.
+- **Background Worker (`worker`)**: `saq` worker sharing the same backend image (`ghcr.io/anchaldevbytes/gittron-backend`) for long-running repo indexing, AI review pipelines, and GitHub Check Run updates.
+- **Database (`postgres`)**: `pgvector/pgvector:pg16` storing relational app state, symbol graphs, and code embeddings.
+- **Queue / Cache (`redis`)**: `redis:7-alpine` (AOF persistence enabled) backing `saq` job queues, locks, and caching.
+
+```text
+User Browser (https://gittron.anchal.cloud - Vercel)
+   │
+   │ HTTPS (CORS restricted to CORS_ORIGINS)
+   ▼
+GitHub Webhooks / Browser ──▶ Cloudflare Edge (Orange Cloud, Full Strict SSL)
+                                 │
+                                 │ HTTPS (15-yr Cloudflare Origin CA Cert)
+                                 ▼
+                       Hostinger KVM1 VPS: Nginx (:80 -> :443)
+                                 │
+                                 │ HTTP (127.0.0.1:8000 only)
+                                 ▼
+                       Docker Network: gittron_net_prod
+                         ├── gittron-backend-prod (FastAPI, 512M cap)
+                         ├── gittron-worker-prod  (SAQ, 768M cap, optional profile)
+                         ├── gittron-postgres-prod (pgvector:pg16, 1024M cap, volume: postgres_data_prod)
+                         └── gittron-redis-prod    (redis:7-alpine + password, 256M cap, volume: redis_data_prod)
+```
+
+---
+
+## 2. Hosting & Security Design Decisions
+
+### Decision 1: Host Nginx Directly on VPS (Option B) vs. Containerized Nginx
+- **Choice:** Nginx installed directly on the Ubuntu VPS (`sites-available/gittron-api`), while `backend` binds strictly to `127.0.0.1:8000:8000`.
+- **Why:** Allows this single Hostinger KVM1 VPS to host multiple independent projects/domains sharing ports `80`/`443` via `server_name` routing, while keeping backend port `8000`, Postgres (`5432`), and Redis (`6379`) completely unreachable from the public internet.
+
+### Decision 2: Cloudflare Proxy + 15-Year Origin CA Certificate vs. Certbot
+- **Choice:** Cloudflare Proxy (**Orange Cloud ON**) + SSL mode **Full (strict)** + Cloudflare 15-year Origin CA cert stored at `/etc/ssl/cloudflare/`.
+- **Why:** Enables Cloudflare DDoS/WAF protection without exposing the raw VPS IP or needing Certbot HTTP-01 renewals every 90 days.
+
+### Decision 3: Build Images in GitHub Actions (GHCR) vs. Building on VPS
+- **Choice:** `.github/workflows/deploy.yml` builds `backend/Dockerfile` (`target: production`), pushes `:latest` and `:<sha>` to `ghcr.io/anchaldevbytes/gittron-backend`, SCPs `docker-compose.prod.yml` to `/opt/gittron`, and runs `docker compose pull && up -d`.
+- **Why:** Protects KVM1 CPU/RAM from Docker build spikes, enables layer caching + SHA-tagged rollbacks, and keeps source builds off the production server.
+
+### Decision 4: Separate Local & Prod Docker Compose Stacks
+- **Choice:** `docker-compose.yml` uses `name: gittron-dev` (`gittron-*-dev` containers) and `docker-compose.prod.yml` uses `name: gittron-prod` (`gittron-*-prod` containers, isolated `postgres_data_prod` / `redis_data_prod` volumes, and `gittron_net_prod`).
+- **Why:** Prevents `docker compose -f docker-compose.prod.yml` from recreating or colliding with local dev containers, and keeps Postgres/Redis data safe across CI/CD redeploys (never running `down -v` or `volume prune`).

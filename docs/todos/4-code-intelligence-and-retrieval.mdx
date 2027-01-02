@@ -1,0 +1,11 @@
+# Todo — Phase 4: Code Intelligence & Hybrid Retrieval
+
+> **Phase:** 4 · **Status:** Planned *(full edge-case todo breakdown will be expanded right before starting Phase 4)*
+
+## High-Level Scope
+- [ ] Tree-sitter AST parser for Python, TypeScript, and JavaScript (`code_symbols`: functions, classes, methods, exports).
+- [ ] Import and call-graph extraction (`symbol_relationships`: imports, calls, tests).
+- [ ] Symbol-boundary code chunking, embedding generation (BYOK or server provider), and `pgvector` storage (`code_chunks`).
+- [ ] Postgres Full-Text Search (FTS) indexing + hybrid retrieval (symbol graph + vector + FTS re-ranking).
+- [ ] Commit-SHA-versioned incremental indexing (on PR `synchronize`, re-index only changed files and direct dependents).
+- [ ] Ignore vendored/generated/lock directories automatically and via `.gittron.yml`.
